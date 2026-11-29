@@ -1,5 +1,22 @@
 # Enterprise DevSecOps Threat Pipeline
 
+> **Status: not running.** This project was built in May and June 2026 by Keenen Wilkins (AWS and Terraform) and Kenny Barr (Splunk). It is no longer running, and it is kept here as a record. Do not deploy it as written. See the corrections below for why.
+>
+> The follow up project, which measures automatic fixes against fixes a person signs off on, is [trust-gap](https://github.com/cruisethecity/trust-gap).
+
+## Corrections, 29 November 2026
+
+Rereading the code in November 2026 showed that this README claimed more than the code does. The points below were checked against the files in this repo, and the text further down has been corrected to match. Statements not listed here were not rechecked.
+
+- **The remediation function's web address has no login, and it blocks whatever address it is sent.** `remediation.tf` sets `authorization_type = "NONE"`, and the function reads an address from the request and adds a deny rule for it. Anyone who found the address could have blocked any address they chose. This is the main flaw in the design.
+- **The function's permissions are wider than this README said.** It may create and delete network ACL entries and list network ACLs, on every resource in the account. The README said it could only create an entry.
+- **The network ACL ID is written into `remediation.tf`.** The project cannot be redeployed as written, because that ACL no longer exists.
+- **The deny rule is number 90,** not 100.
+- **`attacker.py` is not an attack script.** It is a newer copy of the remediation function. The version that was deployed is the older one in `remediation/lambda_function.py`.
+- **The attacker node runs port scans, not brute force logins.** Once a minute it scans three ports on the database host and tries one connection to each. A busy loop keeps its processor at full load to stand in for a miner. No mining software, no password guessing and no connections to real mining pools are involved.
+- **AWS Security Hub and AWS CloudFormation are not used.** Neither appears in the code.
+- **No Splunk searches, alerts or dashboards are in this repo.** They were built inside Splunk and were not exported.
+
 ## Project Overview
 
 This project demonstrates an enterprise-grade security operations workflow by provisioning a vulnerable AWS infrastructure entirely through Infrastructure as Code (Terraform) and implementing automated threat detection and response capabilities. The infrastructure intentionally exposes critical resources—a VPC with EC2 instances and an accessible RDS PostgreSQL database—to simulate a realistic attack environment for security research and DevSecOps validation.
@@ -18,11 +35,11 @@ The foundational phase establishes a distributed attack scenario to generate rea
 
 - **Distributed Attacker Node**: A specialized EC2 instance (t3.micro, x86_64 architecture) deployed in the `us-west-2` region serves as the attack origin. This simulates a geographically distributed threat actor.
 
-- **Cryptojacking Attack Simulation**: The attacker node executes a payload simulating `xmrig.exe` cryptojacking malware, launching:
-  - Brute-force attacks against the RDS database (port 5432)
-  - Credential enumeration and unauthorized access attempts
-  - Outbound connections to cryptocurrency mining pools
-  - Tens of thousands of malicious network requests sustained over the attack duration
+- **Cryptojacking Attack Simulation**: The attacker node runs a shell loop that stands in for cryptojacking malware. Once a minute it:
+  - Scans the RDS database port (5432) with `nmap`
+  - Scans ports 3333 and 4444, which mining pools commonly use, on the same database host
+  - Tries one connection to each of those three ports
+  - A separate busy loop keeps the processor at full load
 
 - **Attack Traffic**: High-volume network traffic generated across multiple protocols and ports, creating realistic security events that trigger detection systems.
 
@@ -53,6 +70,7 @@ All network and system-level activity is captured and centralized for analysis:
   - Advanced correlation rules detect attack signatures and anomalous patterns
   - Custom detection rules identify cryptojacking behavior indicators
   - Dashboards and alerts provide security operations team visibility
+  - The searches, alerts and dashboards were built inside Splunk and are not in this repo
 
 ### Phase 3: Automated Defense & Remediation
 
@@ -73,7 +91,7 @@ Upon threat detection, an automated response system executes network-layer remed
   - Parsing of incoming Splunk webhook alerts
   - Extraction of attacker IP addresses from alert payloads
   - Automatic AWS Network ACL rule creation
-  - Immediate deny rule deployment (Rule #100)
+  - Immediate deny rule deployment (rule number 90)
 
 - **Network ACL Blocking**: Instant neutralization of the threat:
   - Deny rules applied at the network perimeter (Network ACL layer)
@@ -88,10 +106,10 @@ The project integrates enterprise-grade technologies across infrastructure, secu
 
 | Category | Technologies |
 |----------|--------------|
-| **Infrastructure as Code** | Terraform, AWS CloudFormation (via Terraform) |
+| **Infrastructure as Code** | Terraform |
 | **Cloud Platform** | AWS (EC2, RDS, VPC, Network ACL, Lambda, S3, CloudTrail, IAM) |
 | **Programming Languages** | Python 3, Bash/Shell |
-| **Security & Detection** | Splunk, AWS Security Hub, CloudTrail |
+| **Security & Detection** | Splunk, CloudTrail, VPC Flow Logs |
 | **Automation & Remediation** | AWS Lambda, Boto3 (AWS SDK for Python) |
 | **Operating Systems** | Amazon Linux 2023 (x86_64 architecture) |
 | **Access Control** | AWS IAM (roles, policies, least-privilege permissions) |
@@ -112,7 +130,7 @@ enterprise-threat-pipeline/
 ├── outputs.tf                  # Terraform outputs
 ├── telemetry.tf                # VPC Flow Logs and data collection pipeline
 ├── remediation.tf              # Lambda function and Network ACL resources
-├── attacker.py                 # Attack simulation script
+├── attacker.py                 # A newer copy of the remediation function. Not an attack script, and not the deployed version
 ├── remediation/
 │   └── lambda_function.py      # Webhook receiver and automated remediation logic
 ├── .terraform/                 # Terraform state and plugins
@@ -137,13 +155,15 @@ Serverless Python application providing automated threat response:
 
 Terraform-managed resources for automated remediation:
 
-- **IAM Execution Role**: Least-privilege role granting Lambda only `ec2:CreateNetworkAclEntry` permission
+- **IAM Execution Role**: Grants the Lambda `ec2:CreateNetworkAclEntry`, `ec2:DeleteNetworkAclEntry` and `ec2:DescribeNetworkAcls` on all resources. This is wider than the function needs
 - **Code Archiving**: Automated ZIP packaging of Python function for deployment
-- **Lambda Function**: Python 3.10 runtime with environment variables for NACL_ID configuration
-- **Function URL**: Public HTTPS endpoint enabling Splunk webhook integration
+- **Lambda Function**: Python 3.10 runtime. The NACL_ID is written into the file as a fixed value, so it has to be changed before any redeploy
+- **Function URL**: Public HTTPS endpoint with no authorization, enabling Splunk webhook integration
 - **Terraform Outputs**: Lambda Function URL automatically output for Splunk configuration
 
 ## Deployment
+
+This project is not running and cannot be redeployed as written. The steps below are kept as a record of how it was deployed.
 
 ### Prerequisites
 
@@ -179,9 +199,9 @@ After Terraform deployment completes:
 
 ## Security Considerations
 
-- **Least Privilege**: Lambda execution role has minimal permissions—only `ec2:CreateNetworkAclEntry`
+- **Permissions**: The Lambda execution role can create and delete network ACL entries and list network ACLs, on all resources. That is not least privilege
 - **Network Layer Defense**: Blocking occurs at Network ACL layer for maximum efficiency and lowest latency
-- **Webhook Authorization**: In production environments, enable Lambda Function URL authorization (AWS_IAM)
+- **Webhook Authorization**: As built, the Function URL has no authorization and the function blocks any address it is sent. It should not be deployed without authorization (AWS_IAM) and a check on which addresses may be blocked
 - **Audit Trail**: All Network ACL changes logged in CloudTrail for compliance, forensics, and post-incident analysis
 - **Ephemeral Rules**: Network ACL deny rules are temporary; can be manually removed via AWS Console or CLI if needed
 - **Architecture Validation**: Attacker node explicitly uses x86_64 AMI to prevent compatibility issues with x86_64 instance types
